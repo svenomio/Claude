@@ -150,7 +150,7 @@ function guessCategory(text: string, categories: Category[]): string {
       if (pattern.test(lower)) return cat.name;
     }
   }
-  return "Sonstiges";
+  return "Shopping & Freizeit";
 }
 
 function escapeRegex(s: string): string {

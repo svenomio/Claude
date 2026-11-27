@@ -4,68 +4,41 @@ import type { Expense, Category } from "../db/db";
 interface ExpenseListProps {
   expenses: Expense[];
   categories: Category[];
+  desktopTable?: boolean;
   onDelete: (id: number) => void;
   onUpdate: (id: number, patch: { amount: number; description: string; category: string }) => void;
 }
 
-export function ExpenseList({ expenses, categories, onDelete, onUpdate }: ExpenseListProps) {
+const initialColors = ["#e5f5eb", "#e6eefb", "#faebe7", "#f2eafa", "#e4f3f2"];
+
+export function ExpenseList({ expenses, categories, onDelete, onUpdate, desktopTable = false }: ExpenseListProps) {
   const [editingId, setEditingId] = useState<number | null>(null);
-  const iconFor = (name: string) => categories.find((c) => c.name === name)?.icon ?? "📦";
+  const iconFor = (name: string) => categories.find(category => category.name === name)?.icon ?? "📦";
 
-  if (expenses.length === 0) {
-    return (
-      <p className="py-8 text-center text-sm text-zinc-500">
-        Noch keine Ausgaben erfasst. Sag einfach z. B. "Kaffee drei Euro fünfzig".
-      </p>
-    );
-  }
+  if (expenses.length === 0) return <div className="expense-list empty-list">Noch keine Buchungen in diesem Zeitraum.</div>;
 
-  return (
-    <ul className="flex flex-col divide-y divide-zinc-200">
-      {expenses.map((e) =>
-        editingId === e.id ? (
-          <EditRow
-            key={e.id}
-            expense={e}
-            categories={categories}
-            onCancel={() => setEditingId(null)}
-            onSave={(patch) => {
-              onUpdate(e.id, patch);
-              setEditingId(null);
-            }}
-          />
-        ) : (
-          <li key={e.id} className="flex items-center justify-between gap-3 py-3">
-            <button
-              onClick={() => setEditingId(e.id)}
-              className="flex flex-1 items-center gap-3 overflow-hidden text-left"
-            >
-              <span className="text-xl">{iconFor(e.category)}</span>
-              <div className="overflow-hidden">
-                <p className="truncate text-sm font-medium text-zinc-900">{e.description}</p>
-                <p className="text-xs text-zinc-500">
-                  {e.category} · {new Date(e.date).toLocaleDateString("de-DE")}
-                </p>
-                {e.rawTranscript && (
-                  <p className="break-words text-xs italic text-zinc-400">"{e.rawTranscript}"</p>
-                )}
-              </div>
-            </button>
-            <div className="flex shrink-0 items-center gap-2">
-              <span className="text-sm font-semibold text-zinc-900">{e.amount.toFixed(2)} €</span>
-              <button
-                onClick={() => onDelete(e.id)}
-                aria-label="Ausgabe löschen"
-                className="text-zinc-400 hover:text-red-500"
-              >
-                ✕
-              </button>
-            </div>
-          </li>
-        ),
-      )}
-    </ul>
-  );
+  return <>
+  <ul className={`expense-list${desktopTable ? " desktop-list" : ""}`}>
+    {expenses.map(expense => {
+      const colorIndex = Math.max(0, categories.findIndex(category => category.name === expense.category)) % initialColors.length;
+      return editingId === expense.id ? <EditRow key={expense.id} expense={expense} categories={categories} onCancel={() => setEditingId(null)} onSave={patch => { onUpdate(expense.id, patch); setEditingId(null); }}/> :
+        <li key={expense.id}>
+          <button className="expense-edit" onClick={() => setEditingId(expense.id)} aria-label={`${expense.description} bearbeiten`}>
+            <span className="expense-initial" style={{ background: initialColors[colorIndex] }}>{expense.description.trim().slice(0, 1) || iconFor(expense.category)}</span>
+            <span className="expense-copy"><strong>{expense.description}</strong><small>{new Date(expense.date).toLocaleDateString("de-DE", { day: "2-digit", month: "short" })} · {iconFor(expense.category)} {expense.category}</small></span>
+            <span className="expense-trailing"><strong>{new Intl.NumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(expense.amount)} €</strong><span className="expense-chevron" aria-hidden="true">›</span></span>
+          </button>
+          <button className="expense-delete" onClick={() => onDelete(expense.id)} aria-label="Ausgabe löschen">×</button>
+        </li>;
+    })}
+  </ul>
+  {desktopTable && <table className="expense-table"><thead><tr><th>Datum</th><th>Bezeichnung</th><th>Kategorie</th><th>Betrag</th><th>Aktionen</th></tr></thead><tbody>
+    {expenses.map(expense => editingId === expense.id ?
+      <EditRow key={expense.id} asTable expense={expense} categories={categories} onCancel={() => setEditingId(null)} onSave={patch => { onUpdate(expense.id, patch); setEditingId(null); }}/> :
+      <tr key={expense.id}><td>{new Date(expense.date).toLocaleDateString("de-DE", { day: "2-digit", month: "short", year: "numeric" })}</td><td><button className="table-description" onClick={() => setEditingId(expense.id)}><span className="expense-initial" style={{ background: initialColors[Math.max(0, categories.findIndex(category => category.name === expense.category)) % initialColors.length] }}>{expense.description.trim().slice(0, 1) || iconFor(expense.category)}</span>{expense.description}</button></td><td>{iconFor(expense.category)} {expense.category}</td><td className="table-amount">{new Intl.NumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(expense.amount)} €</td><td><div className="table-actions"><button onClick={() => setEditingId(expense.id)} aria-label={`${expense.description} bearbeiten`}>Bearbeiten</button><button onClick={() => onDelete(expense.id)} aria-label="Ausgabe löschen">Löschen</button></div></td></tr>
+    )}
+  </tbody></table>}
+  </>;
 }
 
 interface EditRowProps {
@@ -73,63 +46,16 @@ interface EditRowProps {
   categories: Category[];
   onSave: (patch: { amount: number; description: string; category: string }) => void;
   onCancel: () => void;
+  asTable?: boolean;
 }
 
-function EditRow({ expense, categories, onSave, onCancel }: EditRowProps) {
+function EditRow({ expense, categories, onSave, onCancel, asTable = false }: EditRowProps) {
   const [amount, setAmount] = useState(expense.amount.toString());
   const [description, setDescription] = useState(expense.description);
   const [category, setCategory] = useState(expense.category);
-
   const parsedAmount = parseFloat(amount.replace(",", "."));
   const canSave = !Number.isNaN(parsedAmount) && parsedAmount > 0;
 
-  return (
-    <li className="py-3">
-      <div className="rounded-lg border border-violet-200 bg-violet-50 p-3">
-        <div className="flex items-center gap-2">
-          <input
-            type="number"
-            inputMode="decimal"
-            step="0.01"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            className="w-24 rounded-lg border border-zinc-200 bg-white px-2 py-2 text-sm font-semibold text-zinc-900 outline-none focus:ring-2 focus:ring-violet-500"
-          />
-          <span className="text-sm text-zinc-500">€</span>
-          <input
-            type="text"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            className="flex-1 rounded-lg border border-zinc-200 bg-white px-2 py-2 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-violet-500"
-          />
-        </div>
-        <select
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          className="mt-2 w-full rounded-lg border border-zinc-200 bg-white px-2 py-2 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-violet-500"
-        >
-          {categories.map((c) => (
-            <option key={c.name} value={c.name}>
-              {c.icon} {c.name}
-            </option>
-          ))}
-        </select>
-        <div className="mt-2 flex gap-2">
-          <button
-            onClick={onCancel}
-            className="flex-1 rounded-lg bg-zinc-100 py-1.5 text-sm text-zinc-600 hover:bg-zinc-200"
-          >
-            Abbrechen
-          </button>
-          <button
-            disabled={!canSave}
-            onClick={() => onSave({ amount: parsedAmount, description, category })}
-            className="flex-1 rounded-lg bg-violet-600 py-1.5 text-sm font-medium text-white hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Speichern
-          </button>
-        </div>
-      </div>
-    </li>
-  );
+  const content = <><div className="edit-fields"><input aria-label="Betrag" type="number" inputMode="decimal" step="0.01" value={amount} onChange={event => setAmount(event.target.value)}/><input aria-label="Beschreibung" value={description} onChange={event => setDescription(event.target.value)}/><select aria-label="Kategorie" value={category} onChange={event => setCategory(event.target.value)}>{categories.map(item => <option key={item.name} value={item.name}>{item.icon} {item.name}</option>)}</select></div><div className="actions"><button className="secondary" onClick={onCancel}>Abbrechen</button><button className="primary" disabled={!canSave} onClick={() => onSave({ amount: parsedAmount, description, category })}>Speichern</button></div></>;
+  return asTable ? <tr className="table-edit-row"><td colSpan={5}>{content}</td></tr> : <li className="expense-edit-row">{content}</li>;
 }
