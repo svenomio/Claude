@@ -252,3 +252,11 @@ footer{margin:25px 0 0;color:#8c8d97;font-size:10px;text-align:center}
   .expense-table{display:table}
   .desktop-list{display:none}
 }
+
+/* Mikro groß und zuerst sichtbar */
+.capture-card{padding:16px}
+.mic-button.wide{height:120px;border-radius:24px;font-size:22px;letter-spacing:.2px}
+.mic-button.wide .mic-label{display:flex;flex-direction:column;align-items:center;gap:6px;z-index:1}
+.mic-button.wide .mic-label>span:first-child{font-size:42px;line-height:1}
+.type-link{display:block;margin:2px auto 0;border:0;background:none;color:#777986;font-size:13px;text-decoration:underline;cursor:pointer}
+.month-switcher button:disabled{opacity:.35;cursor:not-allowed}
