@@ -111,13 +111,11 @@ export default function App() {
         {capture.lastSaved && <p className="notice success">Gespeichert. <button onClick={capture.undoLastSave}>Rückgängig</button></p>}
         <section className="hero-card">
           <div className="hero-head"><div><span className="eyebrow">MONATSÜBERSICHT</span><h2>Monatsbudget</h2></div><button className={`plan-pill${limit ? " set" : ""}`} onClick={() => setView("budget")}>{limit ? "Im Plan" : "Budget setzen"} <span>›</span></button></div>
-          <details className="hero-accordion"><summary>Monatsbudget anzeigen</summary>
           <div className="hero-stats"><div><small>Ausgegeben</small><strong>{money(spent)}</strong></div><div><small>Verbraucht</small><strong>{limit ? `${Math.round(pct)} %` : "—"}</strong></div><div><small>Budget</small><strong>{limit ? money(limit) : "—"}</strong></div></div>
           <div className="hero-tiles"><div><small>Ausgegeben heute</small><strong>{money(todaySpent)}</strong></div><div><small>Durchschnittliche Tagesausgaben</small><strong>{money(avgDaily)}</strong></div></div>
           <div className={`hero-meter${limit ? "" : " no-budget"}`}><Speedometer percent={pct} dailyMark={dayProgress} empty={!limit}/>{limit ? <div className="meter-amount"><span>Noch verfügbar</span><strong>{money(Math.max(remaining, 0))}</strong></div> : <div className="meter-amount"><strong>Kein Budget</strong><span>Lege ein Monatsbudget fest</span></div>}</div>
           <div className="day-key"><i/> Markierung = Soll-Stand heute · Tag {day} von {daysInMonth}</div>
           <button className="text-link edit-budget" onClick={() => setView("budget")}>Monatsbudget bearbeiten ›</button>
-          </details>
         </section>
         <section className="status-card"><span className="pawn" aria-hidden="true">♟</span><div><strong>{limit ? (remaining >= 0 && pct <= dayProgress ? "Läuft gut – du bist im Plan" : "Achte auf dein Monatsbudget") : "Monatsbudget noch offen"}</strong>{limit > 0 && <small>Tag {day} von {daysInMonth} · pro Tag noch {money(Math.max(paceRemaining, 0))}</small>}</div></section>
       </aside>
