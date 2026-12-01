@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, currentMonth, DAILY_BUDGET_TOTAL, DEFAULT_CATEGORY_BUDGETS, WEEKLY_BUDGET_GUIDES, orderCategories } from "./db/db";
 import { useExpenseCapture } from "./useExpenseCapture";
 import { MicButton } from "./components/MicButton";
 import { ExpenseList } from "./components/ExpenseList";
+import { scanReceipt } from "./receipt";
 
 const money = (n: number) => new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(n);
 const monthLabel = (month: string) => new Intl.DateTimeFormat("de-DE", { month: "long", year: "numeric" }).format(new Date(`${month}-01T12:00:00`));
@@ -41,6 +42,9 @@ export default function App() {
   const [budgetAscending, setBudgetAscending] = useState(true);
   const [month, setMonth] = useState(currentMonth);
   const capture = useExpenseCapture();
+  const receiptInput = useRef<HTMLInputElement>(null);
+  const [receiptBusy, setReceiptBusy] = useState(false);
+  const [receiptError, setReceiptError] = useState("");
   useEffect(() => { if (capture.draft) document.getElementById("draft-card")?.scrollIntoView({ behavior: "smooth", block: "start" }); }, [capture.draft]);
   const categories = useLiveQuery(async () => orderCategories(await db.categories.toArray()), []) ?? [];
   const allExpenses = useLiveQuery(() => db.expenses.toArray(), []) ?? [];
@@ -85,7 +89,7 @@ export default function App() {
 
     {view === "home" && <div className="dashboard-grid">
       <aside className="dashboard-sidebar">
-        <section className="capture-card"><MicButton variant="wide" isListening={capture.isListening} isSupported={capture.isSupported} onClick={() => capture.isListening ? capture.stop() : capture.start()}/><button className="type-link" onClick={() => setManualOpen(v => !v)}>Stattdessen tippen</button>{manualOpen && <form className="manual" onSubmit={e => { e.preventDefault(); capture.submitManualText(manualText); setManualText(""); }}><input autoFocus value={manualText} onChange={e => setManualText(e.target.value)} placeholder="Was hast du ausgegeben?" aria-label="Ausgabe eintippen"/><button aria-label="Ausgabe erfassen">›</button></form>}{capture.interimTranscript && <p className="notice">„{capture.interimTranscript}“</p>}{capture.possiblyTruncated && <p className="notice">Die Aufnahme wurde möglicherweise vor dem Satzende beendet.</p>}{capture.error && <p className="notice red">Mikrofon: {capture.error}</p>}</section>
+        <section className="capture-card"><MicButton variant="wide" isListening={capture.isListening} isSupported={capture.isSupported} onClick={() => capture.isListening ? capture.stop() : capture.start()}/><button className="type-link" onClick={() => setManualOpen(v => !v)}>Stattdessen tippen</button><button className="type-link" disabled={receiptBusy} onClick={() => receiptInput.current?.click()}>{receiptBusy ? "Bon wird gelesen …" : "Kassabon fotografieren"}</button><input ref={receiptInput} type="file" accept="image/*" capture="environment" hidden onChange={async e => { const file = e.target.files?.[0]; e.target.value = ""; if (!file) return; setReceiptBusy(true); setReceiptError(""); try { const items = await scanReceipt(file, categories); if (items.length === 0) setReceiptError("Keine Positionen erkannt."); else capture.setDraft(items); } catch (err) { setReceiptError(err instanceof Error ? err.message : "Fehler beim Lesen des Bons"); } finally { setReceiptBusy(false); } }}/>{receiptError && <p className="notice red">{receiptError}</p>}{manualOpen && <form className="manual" onSubmit={e => { e.preventDefault(); capture.submitManualText(manualText); setManualText(""); }}><input autoFocus value={manualText} onChange={e => setManualText(e.target.value)} placeholder="Was hast du ausgegeben?" aria-label="Ausgabe eintippen"/><button aria-label="Ausgabe erfassen">›</button></form>}{capture.interimTranscript && <p className="notice">„{capture.interimTranscript}“</p>}{capture.possiblyTruncated && <p className="notice">Die Aufnahme wurde möglicherweise vor dem Satzende beendet.</p>}{capture.error && <p className="notice red">Mikrofon: {capture.error}</p>}</section>
         {capture.draft && <section className="draft-card" id="draft-card"><div className="card-kicker">PRÜFEN</div><h2>Ausgabe prüfen</h2><p className="muted">Vor dem Speichern kannst du Betrag, Beschreibung und Kategorie anpassen.</p>{capture.draft.map((item, i) => <div className="draft-row" key={i}><input aria-label="Beschreibung" value={item.description} onChange={e => capture.setDraft(old => old?.map((row, j) => i === j ? { ...row, description: e.target.value } : row) ?? null)}/><input aria-label="Betrag" type="number" step="0.01" value={item.amount ?? ""} onChange={e => capture.setDraft(old => old?.map((row, j) => i === j ? { ...row, amount: Number(e.target.value) } : row) ?? null)}/><select aria-label="Kategorie" value={item.category} onChange={e => capture.setDraft(old => old?.map((row, j) => i === j ? { ...row, category: e.target.value } : row) ?? null)}>{categories.map(category => <option key={category.name}>{category.name}</option>)}</select></div>)}<div className="actions"><button className="secondary" onClick={() => capture.setDraft(null)}>Verwerfen</button><button className="primary" onClick={() => capture.confirmDraft()}>Speichern</button></div></section>}
         {capture.lastSaved && <p className="notice success">Gespeichert. <button onClick={capture.undoLastSave}>Rückgängig</button></p>}
         <section className="hero-card">

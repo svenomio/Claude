@@ -1,0 +1,13 @@
+[Unit]
+Description=SparCity Kassabon-Erkennung
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/sparcity-receipt
+EnvironmentFile=/etc/sparcity/receipt.env
+ExecStart=/usr/bin/node /opt/sparcity-receipt/receipt-server.mjs
+Restart=always
+User=root
+
+[Install]
+WantedBy=multi-user.target
