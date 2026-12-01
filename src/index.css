@@ -262,3 +262,5 @@ footer{margin:25px 0 0;color:#8c8d97;font-size:10px;text-align:center}
 .month-switcher button:disabled{opacity:.35;cursor:not-allowed}
 .setting-actions{display:flex;flex-wrap:wrap;gap:6px}
 .setting-actions button{padding:7px 10px;border:1px solid #e2e2ea;border-radius:10px;background:#fff;font-size:12px;cursor:pointer}
+.draft-head{display:grid;grid-template-columns:minmax(0,1fr) 94px;gap:7px;margin-top:10px;font-size:11px;color:#777986}
+.draft-cat-label{grid-column:1/-1;font-size:11px;color:#777986}
