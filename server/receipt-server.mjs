@@ -35,6 +35,30 @@ function send(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
+// Google liefert Wörter mit Position. Wörter auf gleicher Höhe werden zu einer Zeile zusammengefügt.
+function rowsFromAnnotations(annotations) {
+  const words = (annotations || []).slice(1).map((a) => {
+    const v = a.boundingPoly?.vertices ?? [];
+    const xs = v.map((p) => p.x ?? 0);
+    const ys = v.map((p) => p.y ?? 0);
+    const top = Math.min(...ys), bottom = Math.max(...ys);
+    return { text: a.description, x: Math.min(...xs), y: (top + bottom) / 2, h: Math.max(bottom - top, 1) };
+  }).sort((a, b) => a.y - b.y);
+  const rows = [];
+  for (const w of words) {
+    const row = rows[rows.length - 1];
+    if (row && Math.abs(w.y - row.y) < row.h * 0.6) {
+      row.words.push(w);
+      row.y = (row.y * (row.words.length - 1) + w.y) / row.words.length;
+    } else {
+      rows.push({ y: w.y, h: w.h, words: [w] });
+    }
+  }
+  return rows.map((r) => r.words.sort((a, b) => a.x - b.x).map((w) => w.text).join(" "));
+}
+
+const STORE = /\b(billa|spar|interspar|hofer|adeg|lidl|penny|merkur|zielpunkt|unimarkt|bipa|dm|bäckerei|supermarkt)\b/i;
+
 function parseLines(text) {
   const items = [];
   let pending = "";
@@ -88,9 +112,12 @@ async function handleReceipt(req, res) {
     return send(res, 502, { error: "Texterkennung nicht verfügbar" });
   }
   const data = await upstream.json();
-  const text = data.responses?.[0]?.fullTextAnnotation?.text ?? "";
+  const annotations = data.responses?.[0]?.textAnnotations ?? [];
+  const lines = rowsFromAnnotations(annotations);
+  const text = lines.join("\n");
+  const store = (text.match(STORE)?.[0] ?? "").toLowerCase();
   console.log("OCR-TEXT-START\n" + text + "\nOCR-TEXT-END");
-  return send(res, 200, { items: parseLines(text) });
+  return send(res, 200, { items: parseLines(text), store });
 }
 
 http.createServer(async (req, res) => {

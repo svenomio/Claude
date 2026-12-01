@@ -26,9 +26,10 @@ export async function scanReceipt(file: File, categories: Category[]): Promise<P
     body: JSON.stringify({ image }),
   });
   if (!response.ok) throw new Error(`Bon konnte nicht gelesen werden (Fehler ${response.status})`);
-  const data = await response.json() as { items?: { description: string; amount: number }[] };
+  const data = await response.json() as { items?: { description: string; amount: number }[]; store?: string };
+  const storeFallback = data.store ? "Supermarkt" : "Shopping & Freizeit";
   return (data.items ?? []).map(item => {
     const [guess] = parseExpenses(`${item.description} ${item.amount.toFixed(2)} euro`, categories);
-    return { amount: item.amount, category: guess?.category ?? "Shopping & Freizeit", description: item.description };
+    return { amount: item.amount, category: guess?.category ?? storeFallback, description: item.description };
   });
 }
