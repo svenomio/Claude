@@ -12,8 +12,9 @@ if (!VISION_KEY) {
 }
 
 // Zeilen, die keine Einkäufe sind (Summen, Zahlungsarten, Steuer, Kopfzeilen)
-const SKIP = /summe|total|gesamt|zu zahlen|\bbar\b|retour|rückgeld|mwst|mehrwert|\bust\b|steuer|netto|brutto|rabatt|karte|zahlung|kassa|datum|uhr|tel|bon|beleg|danke/i;
-const LINE = /^(.+?)\s+(-?\d{1,4}[.,]\d{2})\s*[*A-Za-z]{0,2}\s*$/;
+const SKIP = /\b(summe|total|gesamt|zu zahlen|bar|retour|rückgeld|mwst|mehrwert|ust|steuer|netto|brutto|rabatt|kartenzahlung|maestro|visa|mastercard|kassa|datum|uhr|bon|beleg|danke|telefon|tel)\b/i;
+const LINE = /^(.+?)\s+(-?\d{1,4}\s?[.,]\s?\d{2})\s*(?:€|eur)?\s*[*A-Za-z]{0,2}\s*$/i;
+const PRICE_ONLY = /^(-?\d{1,4}\s?[.,]\s?\d{2})\s*(?:€|eur)?\s*[*A-Za-z]{0,2}\s*$/i;
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -36,14 +37,27 @@ function send(res, status, payload) {
 
 function parseLines(text) {
   const items = [];
+  let pending = "";
   for (const raw of text.split("\n")) {
     const line = raw.replace(/\s+/g, " ").trim();
+    if (!line) continue;
+    const priceOnly = line.match(PRICE_ONLY);
+    if (priceOnly && pending) {
+      const amount = Number(priceOnly[1].replace(/\s/g, "").replace(",", "."));
+      if (amount > 0) items.push({ description: pending.slice(0, 60), amount });
+      pending = "";
+      continue;
+    }
     const match = line.match(LINE);
-    if (!match) continue;
-    const description = match[1].replace(/[.:\-]+$/, "").trim();
-    if (!/[a-zäöüß]/i.test(description) || SKIP.test(description)) continue;
-    const amount = Number(match[2].replace(",", "."));
-    if (amount > 0) items.push({ description: description.slice(0, 60), amount });
+    if (match) {
+      const description = match[1].replace(/[.:\-]+$/, "").trim();
+      pending = "";
+      if (!/[a-zäöüß]/i.test(description) || SKIP.test(description)) continue;
+      const amount = Number(match[2].replace(/\s/g, "").replace(",", "."));
+      if (amount > 0) items.push({ description: description.slice(0, 60), amount });
+      continue;
+    }
+    pending = /[a-zäöüß]{3,}/i.test(line) && !SKIP.test(line) ? line : "";
   }
   return items;
 }
@@ -75,6 +89,7 @@ async function handleReceipt(req, res) {
   }
   const data = await upstream.json();
   const text = data.responses?.[0]?.fullTextAnnotation?.text ?? "";
+  console.log("OCR-TEXT-START\n" + text + "\nOCR-TEXT-END");
   return send(res, 200, { items: parseLines(text) });
 }
 
