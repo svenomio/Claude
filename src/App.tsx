@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, currentMonth, DAILY_BUDGET_TOTAL, DEFAULT_CATEGORY_BUDGETS, WEEKLY_BUDGET_GUIDES, orderCategories } from "./db/db";
 import { useExpenseCapture } from "./useExpenseCapture";
@@ -41,6 +41,7 @@ export default function App() {
   const [budgetAscending, setBudgetAscending] = useState(true);
   const [month, setMonth] = useState(currentMonth);
   const capture = useExpenseCapture();
+  useEffect(() => { if (capture.draft) document.getElementById("draft-card")?.scrollIntoView({ behavior: "smooth", block: "start" }); }, [capture.draft]);
   const categories = useLiveQuery(async () => orderCategories(await db.categories.toArray()), []) ?? [];
   const allExpenses = useLiveQuery(() => db.expenses.toArray(), []) ?? [];
   const catBudgets = useLiveQuery(() => db.categoryBudgets.where("month").equals(month).toArray(), [month]) ?? [];
@@ -85,6 +86,8 @@ export default function App() {
     {view === "home" && <div className="dashboard-grid">
       <aside className="dashboard-sidebar">
         <section className="capture-card"><MicButton variant="wide" isListening={capture.isListening} isSupported={capture.isSupported} onClick={() => capture.isListening ? capture.stop() : capture.start()}/><button className="type-link" onClick={() => setManualOpen(v => !v)}>Stattdessen tippen</button>{manualOpen && <form className="manual" onSubmit={e => { e.preventDefault(); capture.submitManualText(manualText); setManualText(""); }}><input autoFocus value={manualText} onChange={e => setManualText(e.target.value)} placeholder="Was hast du ausgegeben?" aria-label="Ausgabe eintippen"/><button aria-label="Ausgabe erfassen">›</button></form>}{capture.interimTranscript && <p className="notice">„{capture.interimTranscript}“</p>}{capture.possiblyTruncated && <p className="notice">Die Aufnahme wurde möglicherweise vor dem Satzende beendet.</p>}{capture.error && <p className="notice red">Mikrofon: {capture.error}</p>}</section>
+        {capture.draft && <section className="draft-card" id="draft-card"><div className="card-kicker">PRÜFEN</div><h2>Ausgabe prüfen</h2><p className="muted">Vor dem Speichern kannst du Betrag, Beschreibung und Kategorie anpassen.</p>{capture.draft.map((item, i) => <div className="draft-row" key={i}><input aria-label="Beschreibung" value={item.description} onChange={e => capture.setDraft(old => old?.map((row, j) => i === j ? { ...row, description: e.target.value } : row) ?? null)}/><input aria-label="Betrag" type="number" step="0.01" value={item.amount ?? ""} onChange={e => capture.setDraft(old => old?.map((row, j) => i === j ? { ...row, amount: Number(e.target.value) } : row) ?? null)}/><select aria-label="Kategorie" value={item.category} onChange={e => capture.setDraft(old => old?.map((row, j) => i === j ? { ...row, category: e.target.value } : row) ?? null)}>{categories.map(category => <option key={category.name}>{category.name}</option>)}</select></div>)}<div className="actions"><button className="secondary" onClick={() => capture.setDraft(null)}>Verwerfen</button><button className="primary" onClick={() => capture.confirmDraft()}>Speichern</button></div></section>}
+        {capture.lastSaved && <p className="notice success">Gespeichert. <button onClick={capture.undoLastSave}>Rückgängig</button></p>}
         <section className="hero-card">
           <div className="hero-head"><div><span className="eyebrow">MONATSÜBERSICHT</span><h2>Monatsbudget</h2></div><button className={`plan-pill${limit ? " set" : ""}`} onClick={() => setView("budget")}>{limit ? "Im Plan" : "Budget setzen"} <span>›</span></button></div>
           <div className={`hero-meter${limit ? "" : " no-budget"}`}><Speedometer percent={pct} dailyMark={dayProgress} empty={!limit}/>{limit ? <div className="meter-amount"><span>Noch verfügbar</span><strong>{money(Math.max(remaining, 0))}</strong></div> : <div className="meter-amount"><strong>Kein Budget</strong><span>Lege ein Monatsbudget fest</span></div>}</div>
@@ -93,8 +96,6 @@ export default function App() {
           <button className="text-link edit-budget" onClick={() => setView("budget")}>Monatsbudget bearbeiten ›</button>
         </section>
         <section className="status-card"><span className="pawn" aria-hidden="true">♟</span><div><strong>{limit ? (remaining >= 0 && pct <= dayProgress ? "Läuft gut – du bist im Plan" : "Achte auf dein Monatsbudget") : "Monatsbudget noch offen"}</strong>{limit > 0 && <small>Tag {day} von {daysInMonth} · pro Tag noch {money(Math.max(paceRemaining, 0))}</small>}</div></section>
-        {capture.draft && <section className="draft-card"><div className="card-kicker">PRÜFEN</div><h2>Ausgabe prüfen</h2><p className="muted">Vor dem Speichern kannst du Betrag, Beschreibung und Kategorie anpassen.</p>{capture.draft.map((item, i) => <div className="draft-row" key={i}><input aria-label="Beschreibung" value={item.description} onChange={e => capture.setDraft(old => old?.map((row, j) => i === j ? { ...row, description: e.target.value } : row) ?? null)}/><input aria-label="Betrag" type="number" step="0.01" value={item.amount ?? ""} onChange={e => capture.setDraft(old => old?.map((row, j) => i === j ? { ...row, amount: Number(e.target.value) } : row) ?? null)}/><select aria-label="Kategorie" value={item.category} onChange={e => capture.setDraft(old => old?.map((row, j) => i === j ? { ...row, category: e.target.value } : row) ?? null)}>{categories.map(category => <option key={category.name}>{category.name}</option>)}</select></div>)}<div className="actions"><button className="secondary" onClick={() => capture.setDraft(null)}>Verwerfen</button><button className="primary" onClick={() => capture.confirmDraft()}>Speichern</button></div></section>}
-        {capture.lastSaved && <p className="notice success">Gespeichert. <button onClick={capture.undoLastSave}>Rückgängig</button></p>}
       </aside>
 
       <div className="dashboard-main">
