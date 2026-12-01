@@ -1,16 +1,19 @@
-// Kleiner Dienst: nimmt ein Kassabon-Foto entgegen und lässt Claude die Positionen auslesen.
+// Kleiner Dienst: nimmt ein Kassabon-Foto entgegen und liest den Text mit Google Cloud Vision.
 // Läuft nur auf 127.0.0.1, Zugriff nur über Nginx hinter dem Google-Login.
 import http from "node:http";
 
-const API_KEY = process.env.ANTHROPIC_API_KEY;
-const MODEL = process.env.RECEIPT_MODEL || "claude-haiku-5-5";
+const VISION_KEY = process.env.GOOGLE_VISION_KEY;
 const PORT = Number(process.env.PORT || 4190);
-const MAX_BODY = 8 * 1024 * 1024;
+const MAX_BODY = 12 * 1024 * 1024;
 
-if (!API_KEY) {
-  console.error("ANTHROPIC_API_KEY fehlt");
+if (!VISION_KEY) {
+  console.error("GOOGLE_VISION_KEY fehlt");
   process.exit(1);
 }
+
+// Zeilen, die keine Einkäufe sind (Summen, Zahlungsarten, Steuer, Kopfzeilen)
+const SKIP = /summe|total|gesamt|zu zahlen|\bbar\b|retour|rückgeld|mwst|mehrwert|\bust\b|steuer|netto|brutto|rabatt|karte|zahlung|kassa|datum|uhr|tel|bon|beleg|danke/i;
+const LINE = /^(.+?)\s+(-?\d{1,4}[.,]\d{2})\s*[*A-Za-z]{0,2}\s*$/;
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -31,16 +34,18 @@ function send(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
-function buildPrompt(categories) {
-  return [
-    "Das Bild zeigt einen Kassabon (Österreich/Deutschland).",
-    "Lies jede gekaufte Position aus. Nimm pro Position den Endbetrag in Euro (bei Mengen oder Mehrfachpreisen den Gesamtpreis der Zeile).",
-    "Ignoriere Summen, Zwischensummen, MwSt-Aufstellungen, Zahlungsarten, Rabatte als eigene Zeilen und Kopf-/Fußzeilen.",
-    "Ordne jede Position genau einer dieser Kategorien zu: " + categories.join(", ") + ".",
-    "Antworte NUR mit JSON in dieser Form, ohne Text davor oder danach:",
-    '{"items":[{"description":"kurze Bezeichnung","amount":3.75,"category":"eine der Kategorien"}]}',
-    "Der Betrag ist eine Zahl mit Punkt als Dezimaltrennzeichen. Wenn du nichts erkennst, gib {\"items\":[]} zurück.",
-  ].join("\n");
+function parseLines(text) {
+  const items = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.replace(/\s+/g, " ").trim();
+    const match = line.match(LINE);
+    if (!match) continue;
+    const description = match[1].replace(/[.:\-]+$/, "").trim();
+    if (!/[a-zäöüß]/i.test(description) || SKIP.test(description)) continue;
+    const amount = Number(match[2].replace(",", "."));
+    if (amount > 0) items.push({ description: description.slice(0, 60), amount });
+  }
+  return items;
 }
 
 async function handleReceipt(req, res) {
@@ -50,38 +55,27 @@ async function handleReceipt(req, res) {
   } catch (error) {
     return send(res, error.message === "too_large" ? 413 : 400, { error: "Ungültige Anfrage" });
   }
-  const { image, mediaType, categories } = payload || {};
-  if (typeof image !== "string" || !image || !Array.isArray(categories) || categories.length === 0) {
-    return send(res, 400, { error: "Bild oder Kategorien fehlen" });
-  }
-  const allowed = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-  const media = allowed.includes(mediaType) ? mediaType : "image/jpeg";
+  const { image } = payload || {};
+  if (typeof image !== "string" || !image) return send(res, 400, { error: "Bild fehlt" });
 
-  const upstream = await fetch("https://api.anthropic.com/v1/messages", {
+  const upstream = await fetch("https://vision.googleapis.com/v1/images:annotate", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": API_KEY, "anthropic-version": "2023-06-01" },
+    headers: { "content-type": "application/json", "x-goog-api-key": VISION_KEY },
     body: JSON.stringify({
-      model: MODEL,
-      max_tokens: 1500,
-      messages: [{
-        role: "user",
-        content: [
-          { type: "image", source: { type: "base64", media_type: media, data: image } },
-          { type: "text", text: buildPrompt(categories.map(String)) },
-        ],
+      requests: [{
+        image: { content: image },
+        features: [{ type: "DOCUMENT_TEXT_DETECTION" }],
+        imageContext: { languageHints: ["de"] },
       }],
     }),
   });
   if (!upstream.ok) {
-    console.error("Anthropic-Fehler", upstream.status);
-    return send(res, 502, { error: "Bilderkennung nicht verfügbar" });
+    console.error("Vision-Fehler", upstream.status);
+    return send(res, 502, { error: "Texterkennung nicht verfügbar" });
   }
   const data = await upstream.json();
-  const text = (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
-  const match = text.match(/\{[\s\S]*\}/);
-  let parsed = { items: [] };
-  try { parsed = match ? JSON.parse(match[0]) : parsed; } catch { /* leere Liste */ }
-  return send(res, 200, { items: Array.isArray(parsed.items) ? parsed.items : [] });
+  const text = data.responses?.[0]?.fullTextAnnotation?.text ?? "";
+  return send(res, 200, { items: parseLines(text) });
 }
 
 http.createServer(async (req, res) => {
