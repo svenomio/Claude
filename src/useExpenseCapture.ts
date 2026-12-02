@@ -12,6 +12,7 @@ export function useExpenseCapture() {
   const [draft, setDraft] = useState<ParsedExpense[] | null>(null);
   const [rawDraft, setRawDraft] = useState("");
   const [savedIds, setSavedIds] = useState<number[]>([]);
+  const [saveError, setSaveError] = useState("");
 
   const {
     isSupported,
@@ -39,7 +40,7 @@ export function useExpenseCapture() {
 
   const saveExpenses = async (items: ParsedExpense[], rawTranscript?: string) => {
     const validItems = items.filter((item) => item.amount !== null && item.amount > 0);
-    if (validItems.length === 0) return;
+    if (validItems.length === 0) throw new Error("Bitte mindestens einen Betrag eintragen.");
     const ids = await db.expenses.bulkAdd(
       validItems.map((item) => ({
         amount: item.amount as number,
@@ -71,8 +72,14 @@ export function useExpenseCapture() {
   };
 
   const confirmDraft = async (items = draft) => {
-    if (items) await saveExpenses(items, rawDraft);
-    setDraft(null); setRawDraft("");
+    if (!items) return;
+    setSaveError("");
+    try {
+      await saveExpenses(items, rawDraft);
+      setDraft(null); setRawDraft("");
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Speichern hat nicht geklappt.");
+    }
   };
 
   const undoLastSave = async () => {
@@ -91,6 +98,6 @@ export function useExpenseCapture() {
     lastSaved,
     categories,
     submitManualText,
-    draft, setDraft, confirmDraft, undoLastSave,
+    draft, setDraft, confirmDraft, undoLastSave, saveError,
   };
 }
