@@ -5,7 +5,7 @@ import { useExpenseCapture } from "./useExpenseCapture";
 import { MicButton } from "./components/MicButton";
 import { ExpenseList } from "./components/ExpenseList";
 import { scanReceipt } from "./receipt";
-import { backupDb, connectDrive, driveConnected, restoreDb, saveReceipt } from "./drive";
+import { backupDb, connectDrive, restoreDb, saveReceipt } from "./drive";
 
 const money = (n: number) => new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(n);
 const monthLabel = (month: string) => new Intl.DateTimeFormat("de-DE", { month: "long", year: "numeric" }).format(new Date(`${month}-01T12:00:00`));
@@ -86,11 +86,6 @@ export default function App() {
   }, [allExpenses, period, filterCat, sort, ascending, month]);
   const setCategory = async (category: string, value: number) => { const prev = await db.categoryBudgets.where("month").equals(month).filter(b => b.category === category).first(); if (prev) await db.categoryBudgets.update(prev.id!, { limit: value }); else await db.categoryBudgets.add({ month, category, limit: value }); };
   const jumpCategory = (name: string) => { setFilterCat(name); setPeriod("Monat"); setView("expenses"); };
-  useEffect(() => {
-    if (!driveConnected()) return;
-    const timer = setTimeout(() => { backupDb().catch(() => setDriveMsg("Sicherung fehlgeschlagen.")); }, 3000);
-    return () => clearTimeout(timer);
-  }, [allExpenses, catBudgets, categories]);
   const MIN_MONTH = "2026-11";
   const shiftMonth = (offset: number) => { const date = new Date(`${month}-01T12:00:00`); date.setMonth(date.getMonth() + offset); const next = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`; if (next < MIN_MONTH) return; setMonth(next); };
   const colors: Record<string, string> = { "Lotto": "#27B866", "Restaurant & Essen": "#2878D2", "Shopping & Freizeit": "#C84D32", "Supermarkt": "#8750B5", "Tanken": "#168C88" };
