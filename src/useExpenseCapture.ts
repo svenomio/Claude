@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { db, ensureDefaultCategories, orderCategories } from "./db/db";
+import { db, addExpenses, deleteExpenses, ensureDefaultCategories, orderCategories } from "./db/db";
 import { useSpeechRecognition } from "./voice/useSpeechRecognition";
 import { parseExpenses, type ParsedExpense } from "./voice/parser";
 
@@ -41,16 +41,16 @@ export function useExpenseCapture() {
   const saveExpenses = async (items: ParsedExpense[], rawTranscript?: string) => {
     const validItems = items.filter((item) => item.amount !== null && item.amount > 0);
     if (validItems.length === 0) throw new Error("Bitte mindestens einen Betrag eintragen.");
-    const ids = await db.expenses.bulkAdd(
-      validItems.map((item) => ({
-        amount: item.amount as number,
-        description: item.description,
-        category: item.category,
-        date: new Date().toISOString(),
-        rawTranscript,
-      })) as never,
-    );
-    setSavedIds(Array.isArray(ids) ? ids as number[] : [ids as number]);
+    const before = await db.expenses.orderBy("id").last();
+    await addExpenses(validItems.map((item) => ({
+      amount: item.amount as number,
+      description: item.description,
+      category: item.category,
+      date: new Date().toISOString(),
+      rawTranscript,
+    })));
+    const added = await db.expenses.where("id").above(before?.id ?? 0).primaryKeys();
+    setSavedIds(added as number[]);
     setLastSaved(validItems);
   };
 
@@ -83,7 +83,7 @@ export function useExpenseCapture() {
   };
 
   const undoLastSave = async () => {
-    if (savedIds.length) await db.expenses.bulkDelete(savedIds);
+    if (savedIds.length) await deleteExpenses(savedIds);
     setSavedIds([]); setLastSaved(null);
   };
 

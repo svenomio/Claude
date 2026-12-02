@@ -1,9 +1,8 @@
-import { db } from "./db/db";
+import { db, type Tombstone } from "./db/db";
 
 const CLIENT_ID = "867827782044-4umg1d106r9r0m6nk6dduqg65s64g2f0.apps.googleusercontent.com";
 const SCOPE = "https://www.googleapis.com/auth/drive.file";
 const ROOT_NAME = "SparCity";
-const BACKUP_NAME = "sparcity-backup.json";
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 
@@ -98,37 +97,107 @@ async function upload(name: string, mime: string, content: Blob | string, parent
   if (!response.ok) throw new Error(`Upload fehlgeschlagen (${response.status})`);
 }
 
-/** Schreibt die komplette Datenbank als eine JSON-Datei in den Drive-Ordner SparCity. */
-export async function backupDb(): Promise<void> {
-  const data = {
-    version: 1,
+const SYNC_NAME = "sparcity-sync.json";
+
+/** Stabile Schreibweise (Schlüssel sortiert), damit gleiche Daten gleich aussehen. */
+const canon = (value: unknown): string => JSON.stringify(value, (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v));
+
+type SyncExpense = { uid: string; amount: number; description: string; category: string; date: string; rawTranscript?: string; updatedAt: string };
+type SyncBudget = { month: string; category: string; limit: number; updatedAt?: string };
+type SyncFile = { version: 2; savedAt: string; expenses: SyncExpense[]; categoryBudgets: SyncBudget[]; tombstones: Tombstone[] };
+
+const budgetKey = (item: { month: string; category: string }) => `${item.month}\u0000${item.category}`;
+const stripId = <T extends object>(row: T): Omit<T, "id"> => { const { id: _id, ...rest } = row as T & { id?: number }; return rest; };
+
+/** Führt lokale Daten und den Drive-Stand zusammen. Neuere Änderungen gewinnen, Löschungen bleiben erhalten. */
+function merge(local: SyncFile, remote: SyncFile): SyncFile {
+  const tombs = new Map<string, Tombstone>();
+  for (const t of [...local.tombstones, ...remote.tombstones]) {
+    const prev = tombs.get(t.uid);
+    if (!prev || t.deletedAt > prev.deletedAt) tombs.set(t.uid, t);
+  }
+  const expenses = new Map<string, SyncExpense>();
+  for (const e of [...local.expenses, ...remote.expenses]) {
+    const prev = expenses.get(e.uid);
+    if (!prev || e.updatedAt > prev.updatedAt) expenses.set(e.uid, e);
+  }
+  for (const [uid, e] of expenses) {
+    const t = tombs.get(uid);
+    if (t && t.deletedAt >= e.updatedAt) expenses.delete(uid);
+  }
+  const budgets = new Map<string, SyncBudget>();
+  for (const b of [...local.categoryBudgets, ...remote.categoryBudgets]) {
+    const key = budgetKey(b);
+    const prev = budgets.get(key);
+    if (!prev || (b.updatedAt ?? "") > (prev.updatedAt ?? "")) budgets.set(key, b);
+  }
+  return {
+    version: 2,
     savedAt: new Date().toISOString(),
-    expenses: await db.expenses.toArray(),
-    categories: await db.categories.toArray(),
-    budgets: await db.budgets.toArray(),
-    categoryBudgets: await db.categoryBudgets.toArray(),
+    expenses: [...expenses.values()].sort((a, b) => a.uid.localeCompare(b.uid)),
+    categoryBudgets: [...budgets.values()].sort((a, b) => budgetKey(a).localeCompare(budgetKey(b))),
+    tombstones: [...tombs.values()].sort((a, b) => a.uid.localeCompare(b.uid)),
   };
-  const root = await getRoot();
-  const existing = await findFile(BACKUP_NAME, root, false);
-  await upload(BACKUP_NAME, "application/json", JSON.stringify(data), root, existing);
 }
 
-/** Liest die Sicherung aus Drive und ersetzt die lokalen Daten. */
-export async function restoreDb(): Promise<void> {
-  const root = await getRoot();
-  const id = await findFile(BACKUP_NAME, root, false);
-  if (!id) throw new Error("Keine Sicherung im Drive gefunden");
-  const data = await (await api(`/files/${id}?alt=media`)).json();
-  await db.transaction("rw", db.expenses, db.categories, db.budgets, db.categoryBudgets, async () => {
-    await db.expenses.clear();
-    await db.categories.clear();
-    await db.budgets.clear();
-    await db.categoryBudgets.clear();
-    await db.expenses.bulkAdd(data.expenses ?? []);
-    await db.categories.bulkPut(data.categories ?? []);
-    await db.budgets.bulkAdd(data.budgets ?? []);
-    await db.categoryBudgets.bulkAdd(data.categoryBudgets ?? []);
+/** Schreibt nur die Unterschiede in die lokale Datenbank. */
+async function applyLocal(merged: SyncFile): Promise<void> {
+  await db.transaction("rw", db.expenses, db.categoryBudgets, db.tombstones, async () => {
+    const localExpenses = await db.expenses.toArray();
+    const byUid = new Map(localExpenses.map(row => [row.uid, row]));
+    const keepUids = new Set(merged.expenses.map(e => e.uid));
+    const toDelete = localExpenses.filter(row => !keepUids.has(row.uid)).map(row => row.id);
+    if (toDelete.length) await db.expenses.bulkDelete(toDelete);
+    for (const e of merged.expenses) {
+      const current = byUid.get(e.uid);
+      if (!current) await db.expenses.add(e as never);
+      else if (canon(stripId(current)) !== canon(e)) await db.expenses.put({ ...e, id: current.id } as never);
+    }
+
+    const localBudgets = await db.categoryBudgets.toArray();
+    const budgetByKey = new Map(localBudgets.map(row => [budgetKey(row), row]));
+    const keepBudgets = new Set(merged.categoryBudgets.map(budgetKey));
+    const budgetDelete = localBudgets.filter(row => !keepBudgets.has(budgetKey(row))).map(row => row.id!);
+    if (budgetDelete.length) await db.categoryBudgets.bulkDelete(budgetDelete);
+    for (const b of merged.categoryBudgets) {
+      const current = budgetByKey.get(budgetKey(b));
+      if (!current) await db.categoryBudgets.add(b as never);
+      else if (canon(stripId(current)) !== canon(b)) await db.categoryBudgets.put({ ...b, id: current.id } as never);
+    }
+
+    await db.tombstones.bulkPut(merged.tombstones);
   });
+}
+
+async function readLocal(): Promise<SyncFile> {
+  const expenses = (await db.expenses.toArray()).map(row => stripId(row) as SyncExpense);
+  const categoryBudgets = (await db.categoryBudgets.toArray()).map(row => stripId(row) as SyncBudget);
+  const tombstones = await db.tombstones.toArray();
+  return { version: 2, savedAt: "", expenses, categoryBudgets, tombstones };
+}
+
+let queue: Promise<string> = Promise.resolve("");
+
+/** Gleicht lokale Daten mit Google Drive ab. Läuft nie doppelt gleichzeitig. */
+export function syncNow(): Promise<string> {
+  const run = queue.then(() => doSync(), () => doSync());
+  queue = run.catch(() => "");
+  return run;
+}
+
+async function doSync(): Promise<string> {
+  if (!driveConnected()) await connectDrive(true);
+  const root = await getRoot();
+  const fileId = await findFile(SYNC_NAME, root, false);
+  const remote: SyncFile = fileId
+    ? await (await api(`/files/${fileId}?alt=media`)).json()
+    : { version: 2, savedAt: "", expenses: [], categoryBudgets: [], tombstones: [] };
+  const local = await readLocal();
+  const merged = merge(local, remote);
+  await applyLocal(merged);
+  const same = canon({ e: remote.expenses, b: remote.categoryBudgets, t: remote.tombstones }) === canon({ e: merged.expenses, b: merged.categoryBudgets, t: merged.tombstones });
+  if (!same || !fileId) await upload(SYNC_NAME, "application/json", JSON.stringify(merged), root, fileId);
+  return `Abgeglichen um ${new Date().toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" })}`;
 }
 
 /** Legt ein Bon-Foto und die erkannten Positionen unter Belege/<Monat> ab. */
